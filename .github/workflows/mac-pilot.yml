@@ -1,0 +1,49 @@
+name: Mac helper check
+
+# Compiles the Assistant's helper for the Mac (desktop/src/pilot.swift of the private source
+# repository) for both processors, as the app's build does, and tries it on this Mac: its answers,
+# then a click made with the pointer itself on a dialog's button. Builds no app, publishes nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Commit or branch of MathisGrsl/uniloa holding desktop/src/pilot.swift
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  pilot:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      # With persist-credentials false, checkout deletes the source key from the disk as it ends.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: MathisGrsl/uniloa
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.UNILOA_SOURCE_KEY }}
+          persist-credentials: false
+
+      - name: Compile for both processors
+        run: |
+          set -o pipefail
+          xcrun swiftc --version
+          for arch in arm64 x86_64; do
+            xcrun swiftc -O -swift-version 5 -target "$arch-apple-macos11.0" -o "pilot-$arch" desktop/src/pilot.swift 2>&1 | tee "swiftc-$arch.log"
+          done
+          xcrun lipo -create pilot-arm64 pilot-x86_64 -output pilot-mac
+          lipo -archs pilot-mac
+          ls -la pilot-mac
+
+      - name: Try it, and a click with the pointer
+        if: ${{ hashFiles('essai-pilot-mac.py') != '' }}
+        run: python3 essai-pilot-mac.py ./pilot-mac
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: swiftc-logs
+          path: swiftc-*.log
+          if-no-files-found: ignore
